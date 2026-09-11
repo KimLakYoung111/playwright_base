@@ -1,8 +1,187 @@
-# HANDOFF: 리포트 자동 열기 · 기대결과 표시(schema 1.2) · spec_pending (2026-09-09)
+# HANDOFF: 마스킹 회귀 정리 · 설정 파싱 견고화 · 고객사 전달 가이드 (2026-09-11)
 
 > 최신 세션이 맨 위입니다. 아래로 갈수록 과거 기록입니다.
 
 ---
+
+## Goal
+
+고객사 프로젝트(`qmeet`)에서 Base 로 역반영된 변경을 검증해 커밋하고,
+고객사에 전달할 실행 가이드를 만드는 것이 목표였습니다. 검증 과정에서
+`/code-review` 를 4회 돌려 **지적 22건**을 처리했고, 그중 상당수가
+"고치려던 것이 만들어낸 새 결함" 이었습니다.
+
+## Current Status: Completed — `main` 에 커밋·푸시됨
+
+`fb0599b..06572ff` **8커밋**. 작업 트리 clean, 열린 PR 없습니다.
+게이트 4종을 커밋 후 실제로 돌려 확인했습니다 (수치는 아래 Verification Commands).
+
+**다음 세션의 첫 할 일은 「Remaining Work」 1번(qmeet 동기화)** 입니다.
+`qmeet` 이 이번 8커밋으로 어긋난 것을 세션 종료 시점에 확인했습니다.
+
+### What Was Done
+
+| 커밋 | 내용 | 검증 |
+|---|---|---|
+| `7336534` | 로그 마스킹에 인증 스킴(Bearer/Basic/Digest)·공백 플래그(`--password hunter2`) 추가 | 회귀 테스트 + 변이 7종 |
+| `a41c130` | yaml 불리언 오타 거절(`headless: ture`), 따옴표 값(`"false"`) 해석, 오류에 설정 경로(`timeouts.default`) 표기 | 회귀 테스트 + 변이 7종 |
+| `58f9a41` | 단위 테스트가 저장소 `config/*.yaml` 에 의존하지 않게 (`_read_yaml` 교체) | 게이트 |
+| `107dc94` | `ci_summary` 가 Windows 콘솔(cp949)에서 항상 죽던 문제 | 회귀 테스트 + 변이 5종 |
+| `0eaa052` | 고객사 전달용 `CLIENT_SETUP`/`CLIENT_RUN` 템플릿 + 엑셀 1개(시트 2개) | 저장소 실측 대조 |
+| `069cd90` | `CLAUDE.md` 「손대지 마세요」에 `tests/unit/` 추가 | — |
+| `c1d5073` | 마스킹 2차 수정 (리뷰 5건) | 회귀 테스트 + 변이 5종 |
+| `06572ff` | 마스킹 3차 수정 — 키 없는 스킴을 `bearer` 로 좁힘 (리뷰 4건) | 회귀 테스트 + 변이 3종 |
+
+**회귀 테스트 `base_unit` 154 → 196개.** 모든 수정은 TDD(실패부터 확인)로 했고,
+변이 테스트(구현을 되돌려 테스트가 실패하는지)까지 확인했습니다.
+
+### What Was NOT Done
+
+- **`--password hunter 2`(값에 공백)의 뒷부분이 남습니다.** 4차 리뷰 F3.
+  `pytest --password hunter 2` → `pytest --password *** 2`. 고치려면 "다음 플래그
+  전까지 삼키기" 규칙이 필요한데, 이 정규식은 복잡하게 만들 때마다 새 구멍이
+  났으므로(4회 연속) 별도 회차로 미뤘습니다.
+- **키 없는 `Basic <base64>` 는 가리지 않습니다.** 의도적 결정입니다(아래 ① 참고).
+  `origin/main` 도 가리지 않았으므로 회귀가 아닙니다.
+- **README / `docs/AUTOMATION_GUIDE.md` 에 새 문서 2개를 링크하지 않았습니다.**
+  `CLAUDE.md` 표에도 `CLIENT_RUNBOOK` 만 있고 새 문서가 없습니다.
+
+## What Worked
+
+**`/code-review` 를 커밋 *전* 에 건 것.** 4회 모두 실제 결함을 냈고, 특히 1차는
+"보안을 강화했다" 는 변경이 **비밀 4종을 새로 유출**시키던 것을 잡았습니다.
+테스트는 154개가 전부 통과하는 상태였습니다.
+
+**리뷰 지적을 그대로 믿지 않고 전부 재현한 것.** 22건 중 2건이 과장이었습니다
+(`ignore_https_errors` 는 기본값이 같아 실제 버그가 아니었고, F2 의 "쉬운 해법"은
+적용하면 더 나쁜 누출을 만들었습니다 — 변이 M2 로 증명).
+
+**커밋본과 실측 비교(`git show HEAD:utils/logger.py` 를 따로 로드해 같은 입력으로
+돌리기).** "회귀인가" 는 이전 동작을 실제로 돌려봐야 판정됩니다. 이 방법으로
+회귀 4건과 과잉 4건을 수치로 확인했습니다.
+
+## What Didn't Work / Gotchas
+
+**① 마스킹 정규식은 조이면 새고 풀면 뭉갠다. 답은 "범위를 좁히기" 였다.**
+`_CREDENTIAL_SHAPE`(자격증명처럼 생겼나를 문자 종류로 판정)를 넣었더니:
+
+```
+느슨 → raise ValueError('Basic authentication.') → ...('Basic ***')   문장 훼손
+조임 → Bearer abcdefghijklmnop → 원문 그대로                          토큰 누출
+```
+
+같은 구성물의 앞뒤라 한쪽을 막으면 반드시 다른 쪽이 열립니다.
+**해결은 모양 판정을 버리고 키 없는 스킴을 `bearer` 하나로 좁힌 것**입니다.
+`basic`/`digest` 는 평범한 영어 낱말이라 키 없이는 판정이 불가능합니다.
+→ **정규식을 복잡하게 만들기 전에 범위를 줄이는 쪽을 먼저 보세요.**
+
+**② git 자동 병합이 중복 상수를 조용히 만든다.** 양쪽 세션이 `FALSE_STRINGS` 를
+각자 추가했는데 값이 같아 git 이 충돌로 보지 않고 **둘 다 넣었습니다.** 파이썬은
+오류를 내지 않고 뒤엣것이 이깁니다. **병합 후 "충돌난 곳" 만 보지 말고 자동
+병합된 쪽도 읽으세요.** `git merge-tree --write-tree <stash> origin/main` 으로
+작업 트리를 건드리지 않고 미리 볼 수 있습니다.
+
+**③ `--strict-markers` 는 `-m` 에 안 걸린다.** `pytest -m 없는marker` 는 오류가
+아니라 **exit 5, `no tests collected`** 로 조용히 끝납니다. 미등록 marker 를
+테스트에 *붙였을* 때만 exit 2 로 걸립니다. 고객사 문서에 없는 marker 를 적어두면
+"돌렸는데 아무 일도 안 일어난다" 로 겪습니다.
+
+**④ `tc_id` 중복은 테스트가 못 잡고 리포트를 깨뜨린다.** `utils/testmeta.py` 가
+`tc_id` 를 그대로 리포트 행 식별자로 씁니다. 이번에 9건 중복을 찾았습니다
+(같은 파일 안 5건 + 파일 간 4건). 전수 검사 스니펫은 Verification Commands 에
+넣어뒀습니다. **번호대를 새로 쓰기 전에 반드시 돌리세요.**
+
+**⑤ 변이 테스트 하네스 자체가 고장날 수 있다.** `pytest -k` 는 **함수명**을
+찾습니다. `tc_id` 값을 넘기면 매칭 0건인데 출력이 "실패 없음" 이라 **변이가
+전부 무력한 것처럼 보입니다.** → 변이 전에 **baseline 실행을 먼저 찍으세요.**
+
+**⑥ cp949 콘솔은 "표시 문제" 와 "내용 문제" 가 다르다.** `·` 가 `??` 로 보여
+의심했는데, bash 가 cp949 바이트를 UTF-8 로 읽은 것뿐이었습니다. 실제 파일은
+멀쩡했습니다. → 판정은 `python` 으로 **해당 인코딩으로 디코드해서** 하세요.
+
+**⑦ 다른 세션과 동시에 작업하면 내 작업 트리가 통째로 커밋될 수 있다.**
+이번에 실제로 발생했습니다(`bddf11c`). 커밋 전 `git status` 로 **어느 파일이 누구
+것인지** 확인하세요. `git pull` 이 막히면 먼저
+`git stash create` + `git stash store` 로 **작업 트리를 건드리지 않는 스냅샷**을
+만들어 두세요(untracked 는 stash 에 안 들어가므로 따로 복사).
+
+**⑧ 리포트 자동 열기가 기본 ON 입니다.** `pytest` 마다 브라우저가 뜹니다.
+게이트를 돌릴 때는 `OPEN_REPORT=false` 를 주세요.
+
+## Remaining Work
+
+1. **`qmeet` 동기화** — 이번 8커밋으로 어긋났습니다. 세션 종료 시점 실측:
+   `utils/config.py`, `utils/logger.py`, `reporting/ci_summary.py`,
+   `tests/unit/test_{ci_summary_console,config_report,logger_masking}.py` 가 다름
+   (`conftest.py` 는 일치). Base → qmeet 방향으로 내려보내야 합니다.
+2. **F3 — 값에 공백이 있는 플래그의 뒷부분 누출.** `utils/logger.py` 의 플래그
+   패턴(`(?!-)(\S+)`)이 첫 공백까지만 가립니다. `utils/runmeta.py::command_line`
+   이 `sys.argv` 를 따옴표 없이 join 하므로 `run.command` 에 그대로 실립니다.
+   설계부터 다시 볼 것 — 정규식을 더 복잡하게 만드는 방향은 4회 연속 실패했습니다.
+3. **문서 정본이 세 벌입니다.** `docs/CLIENT_RUNBOOK.template.md` 1~3장 ↔
+   `CLIENT_SETUP`/`CLIENT_RUN` ↔ `CLIENT_GUIDE.template.xlsx` 가 같은 내용입니다.
+   실제로 이번에 `cd {{프로젝트명}}` 버그가 세 군데에 동시에 있었고 엑셀은
+   하마터면 놓칠 뻔했습니다. **런북에서 1~3장을 걷어내거나, 엑셀을 마크다운에서
+   생성하도록** 정하세요. (엑셀 생성 스크립트는 세션 임시폴더에 있어 사라집니다.)
+   `docs/CLIENT_RUNBOOK.template.md` 의 "Python 3.10 이상" 도 아직 틀렸습니다
+   (README·requirements 는 **3.12+**).
+4. **새 문서 2개를 `CLAUDE.md` 표와 README 에 링크** — 아직 어디서도 안 걸립니다.
+5. **이 HANDOFF 가 870줄을 넘었습니다.** 3회차 이전 기록을 PR 본문으로 넘기고
+   잘라내는 정리가 필요합니다.
+6. macOS / 모바일 뷰포트 / SNS 로그인 (3회차부터 이월, 우선순위 낮음).
+
+## Key File Paths
+
+| role | path |
+|---|---|
+| 마스킹 규칙 (이번 회차 핵심) | `utils/logger.py` 의 `_SECRET_PATTERNS` |
+| 키 없이 가리는 스킴 (bearer 만) | `utils/logger.py` 의 `_KEYLESS_SCHEMES` |
+| yaml 값 해석 · 오류 메시지 | `utils/config.py` 의 `_yaml_int`/`_yaml_bool`/`_coerce_bool` |
+| 콘솔 인코딩 폴백 | `reporting/ci_summary.py::encode_safe` |
+| 마스킹 회귀 테스트 (UNIT7xx) | `tests/unit/test_logger_masking.py` |
+| ci_summary 회귀 테스트 (UNIT6xx) | `tests/unit/test_ci_summary_console.py` |
+| 고객사 전달 문서 (신규) | `docs/CLIENT_SETUP.template.md`, `docs/CLIENT_RUN.template.md`, `docs/CLIENT_GUIDE.template.xlsx` |
+
+## Verification Commands
+
+아래 기대값은 **푸시된 `main`(`06572ff`)에서 실제로 돌려 확인한 값**입니다.
+
+```bash
+# 게이트 4종 — 2026-09-11 실측.  OPEN_REPORT=false 는 브라우저가 뜨지 않게 (Gotcha 8)
+OPEN_REPORT=false pytest -m base_unit    # 196 passed
+OPEN_REPORT=false pytest                 # 30 passed
+OPEN_REPORT=false pytest -n 2            # 30 passed
+OPEN_REPORT=false pytest -m failure_demo # 3 failed, 1 skipped   <- 의도된 실패
+
+# 30 이 아니면 예제 사이트(demo.playwright.dev/todomvc) 변경을 먼저 의심할 것
+# base_unit 수는 Base 자체 테스트가 늘면 같이 는다. 갑자기 줄었으면 의심할 것
+
+# tc_id 중복 전수 검사 (Gotcha 4). 출력이 "없음" 이어야 함
+python -c "import collections,pathlib,re;s=collections.defaultdict(list);[s[m.group(1)].append('%s:%d'%(p.name,n)) for p in pathlib.Path('tests').rglob('*.py') for n,l in enumerate(p.read_text(encoding='utf-8').splitlines(),1) if (m:=re.search(r'tc_id\(\"([^\"]+)\"\)',l))];d={k:v for k,v in s.items() if len(v)>1};print('중복:',d or '없음')"
+
+# 고객사 프로젝트와 공통 파일이 일치하는지 (2026-09-11 현재 EXIT!=0 — Remaining Work 1)
+diff -rq utils ../qmeet/utils -x __pycache__ -x '*.pyc'
+diff -rq reporting ../qmeet/reporting -x __pycache__ -x '*.pyc'
+diff -rq tests/unit ../qmeet/tests/unit -x __pycache__ -x '*.pyc'
+
+# ci_summary 가 Windows 콘솔에서 죽지 않는지 (PYTHONIOENCODING 없이 exit 0 이어야 함)
+python -m reporting.ci_summary
+```
+
+한글 판정이 필요한 검사는 `PYTHONIOENCODING=utf-8` 를 주고 **파일로 받아서** 읽으세요.
+커밋 메시지도 파일에 쓰고 `git commit -F <파일>` (BOM 없이).
+
+## Uncommitted Changes
+
+**없습니다.** 이 HANDOFF 갱신 커밋을 제외하면 `main` 이 `origin/main` 과
+동기화돼 있습니다.
+
+자격증명 위치 (값은 기록하지 않음): `.env` (gitignored).
+**이 저장소는 Public 이므로 고객사 URL·계정을 절대 커밋하지 마세요.**
+
+---
+
+## Previous Handoff (archived) — 리포트 자동 열기 · 기대결과 표시(schema 1.2) · spec_pending (2026-09-09)
 
 ## Goal
 
